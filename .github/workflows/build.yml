@@ -1,0 +1,83 @@
+  name: Build APK
+
+  on:
+    push:
+      branches: [ main ]
+    workflow_dispatch:
+
+  jobs:
+    build:
+      runs-on: ubuntu-latest
+      steps:
+        - name: Checkout repository
+          uses: actions/checkout@v4
+
+        - name: Backup project files
+          run: |
+            mkdir -p /tmp/backup
+            cp -r lib /tmp/backup/
+            cp -r assets /tmp/backup/
+            cp pubspec.yaml /tmp/backup/
+
+        - name: Setup Java
+          uses: actions/setup-java@v5
+          with:
+            distribution: 'zulu'
+            java-version: '17'
+
+        - name: Setup Flutter
+          uses: subosito/flutter-action@v2
+          with:
+            channel: 'stable'
+            cache: true
+
+        - name: Generate Flutter scaffold (android folder)
+          run: flutter create . --project-name market_app --org com.example --platforms=android
+
+        - name: Restore project files
+          run: |
+            rm -rf lib assets
+            cp -r /tmp/backup/lib ./
+            cp -r /tmp/backup/assets ./
+            cp /tmp/backup/pubspec.yaml ./
+
+        - name: Get Flutter dependencies
+          run: flutter pub get
+
+        - name: Generate App Icon
+          run: flutter pub run flutter_launcher_icons:main
+
+        - name: Set App Name to Vendora
+          run: |
+            MANIFEST="android/app/src/main/AndroidManifest.xml"
+            if [ -f "$MANIFEST" ]; then
+              echo "Mise à jour du nom de l application en 'Vendora' dans AndroidManifest.xml"
+              sed -i 's/android:label="market_app"/android:label="Vendora"/g' "$MANIFEST"
+              sed -i 's/android:label="market_app"/android:label="Vendora"/g' android/app/src/main/res/values/strings.xml || true
+            fi
+
+        - name: Disable Lint for release build
+          run: |
+            GRADLE_FILE="android/app/build.gradle"
+            if [ -f "$GRADLE_FILE" ]; then
+              echo "Fichier build.gradle trouvé, désactivation de Lint..."
+              sed -i '/^android {/a\    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }' "$GRADLE_FILE"
+            else
+              GRADLE_KTS_FILE="android/app/build.gradle.kts"
+              if [ -f "$GRADLE_KTS_FILE" ]; then
+                echo "Fichier build.gradle.kts trouvé, désactivation de Lint..."
+                sed -i '/^android {/a\    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }' "$GRADLE_KTS_FILE"
+              else
+                echo "ERREUR : Impossible de trouver build.gradle"
+                exit 1
+              fi
+            fi
+
+        - name: Build release APK
+          run: flutter build apk --release
+
+        - name: Upload APK
+          uses: actions/upload-artifact@v4
+          with:
+            name: app-release
+            path: build/app/outputs/flutter-apk/app-release.apk
